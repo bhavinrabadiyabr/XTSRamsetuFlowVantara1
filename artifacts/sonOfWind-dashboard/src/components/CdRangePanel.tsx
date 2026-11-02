@@ -9,6 +9,7 @@ import {
   breakout,
   closeScore,
   coerceSettings,
+  ctcLockPct,
   dayStopHit,
   decideExit,
   draftFromSettings,
@@ -27,6 +28,7 @@ import {
   stopPx,
   targetPx,
   trailArmPx,
+  trailCtcPx,
   trailStopPx,
   validateCdDraft,
   waitInsideAfter,
@@ -55,6 +57,7 @@ type CdPosition = {
   fillPx: number;
   segment: number;
   trailArmed: boolean;
+  ctcArmed: boolean;
 };
 
 type CdLog = { id: number; text: string; kind: LogKind };
@@ -112,13 +115,23 @@ function loadSession(): CdSession | null {
   const current = readStore(CD.storeKey);
   if (current?.v === 2 && current.sessionDate === today && current.settings && current.draft) {
     const settings = coerceSettings(current.settings);
+    const draftBase = draftFromSettings(settings);
+    const savedDraft = current.draft;
     return {
       v: 2,
       sessionDate: today,
       settings,
-      draft: current.draft,
+      draft: {
+        ...draftBase,
+        ...savedDraft,
+        midStop: savedDraft.midStop === true,
+        trailCtcPct:
+          savedDraft.trailCtcPct != null && String(savedDraft.trailCtcPct).trim() !== ""
+            ? String(savedDraft.trailCtcPct).replace(/\D/g, "")
+            : draftBase.trailCtcPct,
+      },
       running: current.running === true,
-      position: current.position ?? null,
+      position: current.position ? { ...current.position, ctcArmed: current.position.ctcArmed === true } : null,
       logs: Array.isArray(current.logs) ? current.logs : [],
       nextLogId: current.nextLogId || 1,
       score: typeof current.score === "number" ? current.score : 0,
@@ -137,7 +150,7 @@ function loadSession(): CdSession | null {
     settings,
     draft: draftFromSettings(settings),
     running: old.running === true,
-    position: old.position ?? null,
+    position: old.position ? { ...old.position, ctcArmed: old.position.ctcArmed === true } : null,
     logs: Array.isArray(old.logs) ? old.logs : [],
     nextLogId: old.nextLogId || 1,
     score: typeof old.score === "number" ? old.score : 0,
@@ -197,7 +210,7 @@ export default function CdRangePanel({
   const needInsideRef = useRef(needInside);
   const seenInsideRef = useRef(seenInside);
   const rangeRef = useRef(range);
-  const liveSpotRef = useRef<number | null>(null);
+  const livePxRef = useRef<number | null>(null);
   const sellRetryRef = useRef(restored.current?.sellRetryAt ?? 0);
   const coverRetryRef = useRef(0);
   const sessionDateRef = useRef(restored.current?.sessionDate ?? istParts().date);
@@ -216,21 +229,25 @@ export default function CdRangePanel({
   seenInsideRef.current = seenInside;
   rangeRef.current = range;
 
-  const liveSpot =
-    typeof ltps[chain.spotToken] === "number" && ltps[chain.spotToken]! > 0 ? ltps[chain.spotToken]! : null;
-  liveSpotRef.current = liveSpot;
+  const futId =
+    typeof range?.exchangeInstrumentID === "number" && range.exchangeInstrumentID > 0 ? range.exchangeInstrumentID : 0;
+  const futSeg = typeof range?.exchangeSegment === "number" && range.exchangeSegment > 0 ? range.exchangeSegment : 0;
+  const livePx = futId > 0 && typeof ltps[futId] === "number" && ltps[futId]! > 0 ? ltps[futId]! : null;
+  livePxRef.current = livePx;
 
   const step = CD.strikeStep;
   const bookMap = book?.instrumentMap;
-  const atm = atmStrike(liveSpot && liveSpot > 0 ? liveSpot : chain.spotLtp || chain.atmStrike, step);
+  const atm = atmStrike(livePx && livePx > 0 ? livePx : 0, step);
   const ceIid = bookMap?.[String(atm)]?.ce ?? null;
   const peIid = bookMap?.[String(atm)]?.pe ?? null;
   const cePx = premiumOf(typeof ceIid === "number" ? ceIid : null, ltps);
   const pePx = premiumOf(typeof peIid === "number" ? peIid : null, ltps);
   const qty = orderQty(live.lots);
-  const signal = breakout(liveSpot, range?.high, range?.low, live.extra);
+  const signal = breakout(livePx, range?.high, range?.low, live.extra);
   const unsaved = isUnsaved(draft, live);
   const firstEntry = firstEntryLabel(live.candles, live.tfMin);
+
+  const futWatch = useMemo(() => (futId > 0 ? [futId] : []), [futId]);
 
   const watchIds = useMemo(() => {
     const ids: number[] = [];
@@ -243,7 +260,7 @@ export default function CdRangePanel({
   }, [active, ceIid, peIid, position?.instrumentId, running]);
 
   useSubscribeTouchline(book?.optionSegment || chain.optionSegment, watchIds);
-  useSubscribeTouchline(chain.spotSegment, chain.spotToken > 0 ? [chain.spotToken] : []);
+  useSubscribeTouchline(futSeg, futWatch);
 
   const pushLog = useCallback((text: string, kind: LogKind) => {
     const id = logIdRef.current++;
@@ -325,7 +342,7 @@ export default function CdRangePanel({
             ok: false,
             ready: false,
             tradable: false,
-            error: err instanceof Error ? err.message : "Sensex range fetch failed",
+            error: err instanceof Error ? err.message : "Sensex futures range fetch failed",
           });
         }
       }
@@ -420,7 +437,7 @@ export default function CdRangePanel({
     const key =
       range?.high != null && range.low != null ? `${range.high}|${range.low}` : "";
     if (levelKeyRef.current && key && levelKeyRef.current !== key) {
-      const stillInside = insideRange(liveSpotRef.current, range?.high, range?.low);
+      const stillInside = insideRange(livePxRef.current, range?.high, range?.low);
       seenInsideRef.current = stillInside;
       setSeenInside(stillInside);
     }
@@ -430,7 +447,7 @@ export default function CdRangePanel({
   useEffect(() => {
     if (!onIndex) return;
     const instruments = [
-      ...(chain.spotToken > 0 ? [{ exchangeSegment: chain.spotSegment, exchangeInstrumentID: chain.spotToken }] : []),
+      ...(futId > 0 ? [{ exchangeSegment: futSeg, exchangeInstrumentID: futId }] : []),
       ...watchIds.map((id) => ({
         exchangeSegment: book?.optionSegment || chain.optionSegment,
         exchangeInstrumentID: id,
@@ -440,7 +457,7 @@ export default function CdRangePanel({
       method: "POST",
       body: JSON.stringify({ channel: CD.focusChannel, instruments }),
     }).catch(() => {});
-  }, [book?.optionSegment, chain.optionSegment, chain.spotSegment, chain.spotToken, onIndex, watchIds]);
+  }, [book?.optionSegment, chain.optionSegment, futId, futSeg, onIndex, watchIds]);
 
   const sendOrder = useCallback(async (sideOrder: "BUY" | "SELL", instrumentId: number, orderQuantity: number): Promise<OrderResult> => {
     const tick = peekLiveTick(instrumentId);
@@ -485,7 +502,7 @@ export default function CdRangePanel({
 
   const pickSide = useCallback((optionType: OptionSide) => {
     const ch = bookRef.current;
-    const spot = liveSpotRef.current;
+    const spot = livePxRef.current;
     if (!ch || !(spot && spot > 0)) return null;
     const strike = atmStrike(spot, CD.strikeStep);
     const row = ch.instrumentMap[String(strike)];
@@ -501,7 +518,7 @@ export default function CdRangePanel({
       scoreRef.current = net;
       setScore(net);
       if (waitInsideAfter(label)) {
-        const spot = liveSpotRef.current;
+        const spot = livePxRef.current;
         const box = rangeRef.current;
         const inside = insideRange(spot, box?.high, box?.low);
         needInsideRef.current = true;
@@ -519,18 +536,18 @@ export default function CdRangePanel({
 
   const sellSide = useCallback(
     async (optionType: OptionSide, reason: "ENTRY" | "FLIP") => {
-      const spot = liveSpotRef.current;
+      const spot = livePxRef.current;
       const box = rangeRef.current;
       const saved = liveRef.current;
       const order = orderQty(saved.lots);
       const picked = pickSide(optionType);
       if (!picked || !(spot && spot > 0) || order == null || box?.high == null || box.low == null) {
         sellRetryRef.current = Date.now() + CD.sellRetryMs;
-        pushLog("Sell not sent. Spot, the Thursday expiry, the range, and lots 1–50 are required. Retry in 60s.", "error");
+        pushLog("Sell not sent. Futures price, the Thursday expiry, the range, and lots 1–50 are required. Retry in 60s.", "error");
         return false;
       }
       if (breakout(spot, box.high, box.low, saved.extra) !== optionType) {
-        pushLog("Sell skipped. Spot is no longer through the range.", "info");
+        pushLog("Sell skipped. Futures is no longer through the range.", "info");
         return false;
       }
       const sold = await sendOrder("SELL", picked.instrumentId, order);
@@ -550,9 +567,10 @@ export default function CdRangePanel({
         fillPx: sold.fill,
         segment: picked.segment,
         trailArmed: false,
+        ctcArmed: false,
       });
       pushLog(
-        `spot ${spot.toFixed(2)} ${word} ${level.toFixed(2)}: SELL ATM ${optionType} ${picked.strike.toLocaleString("en-IN")} × ${fmtQty(sold.filledQty)} @ ${sold.fill.toFixed(2)}${reason === "FLIP" ? " · flip" : ""}`,
+        `futures ${spot.toFixed(2)} ${word} ${level.toFixed(2)}: SELL ATM ${optionType} ${picked.strike.toLocaleString("en-IN")} × ${fmtQty(sold.filledQty)} @ ${sold.fill.toFixed(2)}${reason === "FLIP" ? " · flip" : ""}`,
         "entry",
       );
       return true;
@@ -634,7 +652,7 @@ export default function CdRangePanel({
         pushLog("15:14 square-off. No more orders today.", "info");
       }
       const box = rangeRef.current;
-      const spot = liveSpotRef.current;
+      const spot = livePxRef.current;
       if (insideRange(spot, box?.high, box?.low)) {
         if (!seenInsideRef.current) {
           seenInsideRef.current = true;
@@ -682,21 +700,43 @@ export default function CdRangePanel({
         sold: pos.fillPx,
         ltp,
         trailArmed: pos.trailArmed,
+        ctcArmed: pos.ctcArmed === true,
         canFlip: hunting && bookRef.current != null,
         midOn: liveRef.current.midStop,
         extra: liveRef.current.extra,
         slPct: liveRef.current.slPct,
         trailArmPct: liveRef.current.trailArmPct,
         trailLockPct: liveRef.current.trailLockPct,
+        trailCtcPct: liveRef.current.trailCtcPct,
         targetPct: liveRef.current.targetPct,
       });
       if (exit.kind === "NONE") {
-        if (exit.armTrail && !pos.trailArmed) {
-          remember({ ...pos, trailArmed: true });
-          pushLog(
-            `Trail armed at ${trailArmPx(pos.fillPx, liveRef.current.trailArmPct).toFixed(2)}. Cover if LTP comes back to ${trailStopPx(pos.fillPx, liveRef.current.trailLockPct).toFixed(2)}.`,
-            "info",
-          );
+        const armTrail = exit.armTrail && !pos.trailArmed;
+        const armCtc = exit.armCtc && pos.ctcArmed !== true;
+        if (armTrail || armCtc) {
+          remember({
+            ...pos,
+            trailArmed: pos.trailArmed || exit.armTrail,
+            ctcArmed: pos.ctcArmed === true || exit.armCtc,
+          });
+          if (armCtc) {
+            const lock = ctcLockPct(liveRef.current.trailCtcPct, liveRef.current.trailArmPct);
+            const ctcStop = trailStopPx(pos.fillPx, lock);
+            const trailStop = trailStopPx(pos.fillPx, liveRef.current.trailLockPct);
+            const trailOn = pos.trailArmed || exit.armTrail;
+            if (!trailOn || ctcStop <= trailStop + 1e-9) {
+              pushLog(
+                `TRAIL CTC ${liveRef.current.trailCtcPct}% hit. SL moved to lock ${lock}% at ${ctcStop.toFixed(2)}.`,
+                "info",
+              );
+            }
+          }
+          if (armTrail && !armCtc) {
+            pushLog(
+              `Trail armed at ${trailArmPx(pos.fillPx, liveRef.current.trailArmPct).toFixed(2)}. Cover if LTP comes back to ${trailStopPx(pos.fillPx, liveRef.current.trailLockPct).toFixed(2)}.`,
+              "info",
+            );
+          }
         }
         if (squareTime(today.hh, today.mm)) {
           squaredRef.current = true;
@@ -741,7 +781,7 @@ export default function CdRangePanel({
     const extra = liveRef.current.extra;
     const pad = extra > 0 ? ` + ${extra}` : "";
     const cut = extra > 0 ? ` − ${extra}` : "";
-    pushLog(`Hunting. Spot above HIGH${pad} sells the ATM PE. Spot below LOW${cut} sells the ATM CE.`, "info");
+    pushLog(`Hunting. Futures above HIGH${pad} sells the ATM PE. Futures below LOW${cut} sells the ATM CE.`, "info");
   };
 
   const save = () => {
@@ -791,8 +831,10 @@ export default function CdRangePanel({
   const low = range?.low ?? null;
   const mid = range?.mid ?? null;
   const gap = range?.gap ?? null;
-  const windowLabel =
+  const contractLabel = range?.contractLabel || range?.contract || "";
+  const windowCore =
     range?.firstBar && range.lastBar ? `${range.firstBar}–${range.lastBar}` : range?.error || `First entry ${firstEntry}`;
+  const windowLabel = contractLabel ? `${contractLabel} · ${windowCore}` : windowCore;
   const status = deskStatus({
     squared,
     score,
@@ -800,6 +842,7 @@ export default function CdRangePanel({
     tradable: range?.tradable === true,
     position: position != null,
     trailArmed: position?.trailArmed === true,
+    ctcArmed: position?.ctcArmed === true,
     running,
     hh: clock.hh,
     mm: clock.mm,
@@ -812,13 +855,14 @@ export default function CdRangePanel({
   });
   const above = live.extra > 0 ? `above HIGH + ${live.extra}` : "above HIGH";
   const below = live.extra > 0 ? `below LOW − ${live.extra}` : "below LOW";
+  const locked = ctcLockPct(live.trailCtcPct, live.trailArmPct);
   const trailText =
     live.trailLockPct === 0
       ? `trail arm ${live.trailArmPct}% then cover at the sell fill`
       : `trail arm ${live.trailArmPct}% then cover ${live.trailLockPct}% under the sell`;
-  const idleRule = `${live.candles} × ${live.tfMin}m · gap ${live.minGap} · extra ${live.extra} · Target ${live.targetPct}% · ${trailText} · SL ${live.slPct}% · MID ${live.midStop ? "on" : "off"} · no entry after 14:30 · square 15:14`;
+  const idleRule = `${live.candles} × ${live.tfMin}m · futures range · gap ${live.minGap} · extra ${live.extra} · Target ${live.targetPct}% · ${trailText} · TRAIL CTC ${live.trailCtcPct} locks ${locked}% · SL ${live.slPct}% · MID ${live.midStop ? "on" : "off"} · no entry after 14:30 · square 15:14`;
   const openRule = position
-    ? `Target ≤ ${targetPx(position.fillPx, live.targetPct).toFixed(2)} · trail arms ≤ ${trailArmPx(position.fillPx, live.trailArmPct).toFixed(2)} then covers ≥ ${trailStopPx(position.fillPx, live.trailLockPct).toFixed(2)} · SL ≥ ${stopPx(position.fillPx, live.slPct).toFixed(2)}`
+    ? `Target ≤ ${targetPx(position.fillPx, live.targetPct).toFixed(2)} · TRAIL CTC ≤ ${trailCtcPx(position.fillPx, live.trailCtcPct).toFixed(2)} moves SL to ${trailStopPx(position.fillPx, locked).toFixed(2)} · trail arms ≤ ${trailArmPx(position.fillPx, live.trailArmPct).toFixed(2)} then covers ≥ ${trailStopPx(position.fillPx, live.trailLockPct).toFixed(2)} · SL ≥ ${stopPx(position.fillPx, live.slPct).toFixed(2)}`
     : idleRule;
 
   return (
@@ -829,8 +873,8 @@ export default function CdRangePanel({
         <Stat tone="spot" label="MID" value={mid != null ? fmtPrice(mid) : "—"} sub={live.midStop ? "stop on" : "stop off"} />
         <Stat
           tone={signal === "PE" ? "up" : signal === "CE" ? "down" : "spot"}
-          label="Sensex"
-          value={liveSpot != null ? fmtPrice(liveSpot) : "—"}
+          label="Futures"
+          value={livePx != null ? fmtPrice(livePx) : "—"}
           sub={signal === "PE" ? above : signal === "CE" ? below : "inside / flat"}
         />
         <Stat
@@ -854,7 +898,7 @@ export default function CdRangePanel({
           <DraftField label="Candles" value={draft.candles} onChange={(value) => setDraft((prev) => ({ ...prev, candles: value }))} />
           <DraftField label="Min gap" value={draft.minGap} onChange={(value) => setDraft((prev) => ({ ...prev, minGap: value }))} />
           <DraftField label="SL %" value={draft.slPct} onChange={(value) => setDraft((prev) => ({ ...prev, slPct: value }))} />
-          <DraftField label="Trail arm %" value={draft.trailArmPct} onChange={(value) => setDraft((prev) => ({ ...prev, trailArmPct: value }))} />
+          <DraftField label="Trail arm %" value={draft.trailArmPct} onChange={(value) => setDraft((prev) => bumpCtc(prev, value))} />
           <DraftField label="Trail lock %" value={draft.trailLockPct} onChange={(value) => setDraft((prev) => ({ ...prev, trailLockPct: value }))} />
           <DraftField label="Extra" value={draft.extra} onChange={(value) => setDraft((prev) => ({ ...prev, extra: value }))} />
           <DraftField label="Target %" value={draft.targetPct} onChange={(value) => setDraft((prev) => ({ ...prev, targetPct: value }))} />
@@ -869,8 +913,10 @@ export default function CdRangePanel({
               <option value="on">On</option>
             </select>
           </label>
+          <DraftField label="TRAIL CTC" value={draft.trailCtcPct} onChange={(value) => setDraft((prev) => ({ ...prev, trailCtcPct: ctcDraft(prev, value) }))} />
           <div className="nw-qty">{qty != null ? `Live ${live.lots} × ${CD.lotSize} = ${fmtQty(qty)}` : "Lots 1–50"}</div>
           <div className="nw-quotes">
+            <span className="nw-quote">{contractLabel ? `Fut ${contractLabel}` : "Futures —"}</span>
             <span className="nw-quote">{expiryLabel ? `Expiry ${expiryLabel}` : "Expiry —"}</span>
             <span className={`nw-quote${signal === "CE" ? " nw-quote--on nw-quote--ce" : ""}`}>
               CE {atm.toLocaleString("en-IN")}
@@ -919,7 +965,13 @@ export default function CdRangePanel({
             {mtm != null && (
               <span className={`font-bold ${mtm >= 0 ? "nw-up" : "nw-down"}`}>MTM {signedPts(mtm)}</span>
             )}
-            <span>{position.trailArmed ? "Trail armed" : "Trail idle"}</span>
+            <span>
+              {position.ctcArmed
+                ? `CTC lock ${ctcLockPct(live.trailCtcPct, live.trailArmPct)}%`
+                : position.trailArmed
+                  ? "Trail armed"
+                  : "Trail idle"}
+            </span>
           </div>
         )}
       </div>
@@ -965,6 +1017,7 @@ function deskStatus(opts: {
   tradable: boolean;
   position: boolean;
   trailArmed: boolean;
+  ctcArmed: boolean;
   running: boolean;
   hh: number;
   mm: number;
@@ -980,12 +1033,37 @@ function deskStatus(opts: {
   if (!opts.expiryReady) return "Expiry";
   if (!opts.ready) return `Before ${opts.firstEntry}`;
   if (!opts.tradable) return `Gap under ${opts.minGap}`;
-  if (opts.position) return opts.trailArmed ? "Short · trail armed" : "Short";
+  if (opts.position) {
+    if (opts.ctcArmed) return "Short · CTC lock";
+    return opts.trailArmed ? "Short · trail armed" : "Short";
+  }
   if (!opts.running) return "Stopped";
   if (pastCutoff(opts.hh, opts.mm)) return "After 14:30";
   if (opts.needInside && !opts.seenInside) return "Wait inside";
   if (opts.cooling) return "Sell retry 60s";
   return "Hunting";
+}
+
+function bumpCtc(prev: CdDraft, trailArmPct: string): CdDraft {
+  const next = { ...prev, trailArmPct };
+  const armText = trailArmPct.trim();
+  if (!/^\d+(\.\d+)?$/.test(armText)) return next;
+  const min = Math.ceil(Number(armText) - 1e-9);
+  if (!Number.isFinite(min)) return next;
+  const ctcText = prev.trailCtcPct.trim();
+  if (!/^\d+$/.test(ctcText) || Number(ctcText) < min) next.trailCtcPct = String(Math.max(0, min));
+  return next;
+}
+
+function ctcDraft(prev: CdDraft, value: string): string {
+  const digits = value.replace(/\D/g, "");
+  if (digits === "") return "";
+  const armText = prev.trailArmPct.trim();
+  if (!/^\d+(\.\d+)?$/.test(armText)) return digits;
+  const min = Math.ceil(Number(armText) - 1e-9);
+  if (!Number.isFinite(min)) return digits;
+  if (Number(digits) < min && !String(min).startsWith(digits)) return String(min);
+  return digits;
 }
 
 function DraftField({ label, value, onChange }: { label: string; value: string; onChange: (value: string) => void }) {

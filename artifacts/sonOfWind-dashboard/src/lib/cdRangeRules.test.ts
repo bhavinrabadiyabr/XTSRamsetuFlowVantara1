@@ -24,7 +24,9 @@ import {
   shortMtm,
   signedPts,
   targetReached,
+  ctcLockPct,
   trailArmPx,
+  trailCtcPx,
   trailStopPx,
   validateCdDraft,
 } from "./cdRangeRules.ts";
@@ -146,7 +148,24 @@ assert(
   "lock must be below the arm",
 );
 assert(validateCdDraft({ ...draftFromSettings(CD_DEFAULTS), trailArmPct: "5", trailLockPct: "2" }).ok, "lock 2 under arm 5 saves");
-assert(validateCdDraft({ ...draftFromSettings(CD_DEFAULTS), trailArmPct: "0", trailLockPct: "0" }).ok, "lock 0 with arm 0 saves");
+assert(validateCdDraft({ ...draftFromSettings(CD_DEFAULTS), trailArmPct: "0", trailLockPct: "0", trailCtcPct: "0" }).ok, "lock 0 with arm 0 saves");
+assert(CD_DEFAULTS.trailCtcPct === CD_DEFAULTS.trailArmPct, "TRAIL CTC defaults to the trail arm");
+assert(ctcLockPct(6, 4) === 2, "CTC 6 minus arm 4 locks 2");
+assert(trailCtcPx(100, 6) === 94, "CTC 6 is premium 94");
+assert(validateCdDraft({ ...draftFromSettings(CD_DEFAULTS), trailCtcPct: "4" }).ok === false, "CTC below the arm is refused");
+assert(validateCdDraft({ ...draftFromSettings(CD_DEFAULTS), trailCtcPct: "6.5" }).ok === false, "CTC must be a whole number");
+assert(validateCdDraft({ ...draftFromSettings(CD_DEFAULTS), trailArmPct: "4", trailCtcPct: "4" }).ok, "CTC can match the arm");
+assert(validateCdDraft({ ...draftFromSettings(CD_DEFAULTS), trailArmPct: "4", trailCtcPct: "6" }).ok, "CTC 6 over arm 4 saves");
+const ctcHit = decideExit({ ...held, ltp: 94, trailArmPct: 4, trailCtcPct: 6, trailLockPct: 0 });
+assert(ctcHit.kind === "NONE" && ctcHit.armCtc === true && ctcHit.armTrail === true, "a 6% move arms CTC and does not stop there");
+assert(
+  decideExit({ ...held, ltp: 98, trailArmed: true, ctcArmed: true, trailArmPct: 4, trailCtcPct: 6, trailLockPct: 0 }).kind === "TRAIL",
+  "the stop covers at the 2% lock",
+);
+assert(
+  decideExit({ ...held, ltp: 97, trailArmed: true, ctcArmed: true, trailArmPct: 4, trailCtcPct: 6, trailLockPct: 0 }).kind === "NONE",
+  "97 is still under the 2% lock",
+);
 assert(validateCdDraft({ ...draftFromSettings(CD_DEFAULTS), extra: "5000" }).ok, "extra 5000 saves");
 assert(breakout(106, 100, 50, 5) === "PE", "spot must clear HIGH by extra");
 assert(breakout(104, 100, 50, 5) == null, "a short extra clearance is not a break");

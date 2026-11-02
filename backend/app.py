@@ -2171,7 +2171,7 @@ def md_focus():
 
 @app.get("/api/cd/range")
 def api_cd_range():
-    """Rolling HIGH/LOW of the last N closed TF-minute Sensex bars. The live bar is excluded."""
+    """Rolling HIGH/LOW of the last N closed TF-minute bars on the active SENSEX future."""
     username = (_current_user() or "").strip().upper()
     if not username:
         return jsonify({"ok": False, "error": "Unauthorized", "ready": False, "tradable": False}), 401
