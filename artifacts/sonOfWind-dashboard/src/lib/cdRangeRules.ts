@@ -20,8 +20,8 @@
  * N fully closed bars of the active monthly SENSEX future, never the spot chart.
  * The contract is used through its expiry date, then the next month takes over.
  * The forming bar is never in the range.
- * First entry is 09:15 + Candles × TF. Futures above HIGH + extra sells the ATM PE.
- * Futures below LOW − extra sells the ATM CE. After a target, stop-loss, trail, or
+ * First entry is 09:15 + Candles × TF. Futures above HIGH + extra sells the spot ATM PE.
+ * Futures below LOW − extra sells the spot ATM CE. The strike is the live SENSEX spot ATM. After a target, stop-loss, trail, or
  * MID exit, wait for a print back inside HIGH and LOW, then a new break.
  * When premium profit reaches TRAIL CTC, the stop locks (TRAIL CTC − Trail arm) percent.
  * It is not parked at the TRAIL CTC price. Trail lock still applies when it is tighter.
@@ -91,7 +91,7 @@ export const CD_DEFAULTS: CdSettings = {
 };
 
 export const EMPTY_LOG =
-  "CD sells one SENSEX weekly ATM option on BSEFO. Lot size is 20 and the strike step is 100. Expiry is the nearest Thursday, never the same day. Orders are XTS market orders, NRML, EOS. Each box is a draft until SAVE. Defaults are lots 2, TF 15, candles 4, min gap 50, SL 12%, trail arm 5%, trail lock 0, TRAIL CTC 5, extra 0, target 10%, and MID off. HIGH and LOW come from the active monthly SENSEX future, not the spot chart. After that expiry the next month is used. HIGH is the max high of the last N closed futures bars, LOW is the min low, and the forming bar stays out. The first entry is 09:15 plus candles times TF. Futures above HIGH plus extra sells the ATM PE. Futures below LOW minus extra sells the ATM CE. After a target, stop-loss, trail, or MID exit, futures has to print back inside HIGH and LOW before the next break. When profit reaches TRAIL CTC, the stop locks TRAIL CTC minus Trail arm. It is not set at the TRAIL CTC price. An opposite break covers and flips when the cutoff and the day stop allow it. No new entry or flip at or after 14:30. Square-off is 15:14, and after that this desk sends nothing else today. A failed sell waits 60 seconds. A target scores +1 only when the cover is within one point of the target percent. A trail scores 0. A losing opposite break scores −0.5. Any other loss scores −1. Net 2 stops new entries and flips.";
+  "CD sells one SENSEX weekly ATM option on BSEFO. Lot size is 20 and the strike step is 100. Expiry is the nearest Thursday, never the same day. Orders are XTS market orders, NRML, EOS. Each box is a draft until SAVE. Defaults are lots 2, TF 15, candles 4, min gap 50, SL 12%, trail arm 5%, trail lock 0, TRAIL CTC 5, extra 0, target 10%, and MID off. HIGH and LOW come from the active monthly SENSEX future, not the spot chart. After that expiry the next month is used. HIGH is the max high of the last N closed futures bars, LOW is the min low, and the forming bar stays out. The first entry is 09:15 plus candles times TF. Futures above HIGH plus extra sells the spot ATM PE. Futures below LOW minus extra sells the spot ATM CE. The strike is the live SENSEX spot ATM, not the futures price. After a target, stop-loss, trail, or MID exit, futures has to print back inside HIGH and LOW before the next break. When profit reaches TRAIL CTC, the stop locks TRAIL CTC minus Trail arm. It is not set at the TRAIL CTC price. An opposite break covers and flips when the cutoff and the day stop allow it. No new entry or flip at or after 14:30. Square-off is 15:14, and after that this desk sends nothing else today. A failed sell waits 60 seconds. A target scores +1 only when the cover is within one point of the target percent. A trail scores 0. A losing opposite break scores −0.5. Any other loss scores −1. Net 2 stops new entries and flips.";
 
 export type OptionSide = "CE" | "PE";
 export type CloseLabel = "TARGET" | "TRAIL" | "OPPOSITE" | "SL" | "MID" | "SQUARE";

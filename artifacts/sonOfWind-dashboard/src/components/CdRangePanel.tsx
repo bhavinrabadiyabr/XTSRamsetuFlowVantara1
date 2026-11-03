@@ -211,6 +211,7 @@ export default function CdRangePanel({
   const seenInsideRef = useRef(seenInside);
   const rangeRef = useRef(range);
   const livePxRef = useRef<number | null>(null);
+  const spotPxRef = useRef<number | null>(null);
   const sellRetryRef = useRef(restored.current?.sellRetryAt ?? 0);
   const coverRetryRef = useRef(0);
   const sessionDateRef = useRef(restored.current?.sessionDate ?? istParts().date);
@@ -234,10 +235,17 @@ export default function CdRangePanel({
   const futSeg = typeof range?.exchangeSegment === "number" && range.exchangeSegment > 0 ? range.exchangeSegment : 0;
   const livePx = futId > 0 && typeof ltps[futId] === "number" && ltps[futId]! > 0 ? ltps[futId]! : null;
   livePxRef.current = livePx;
+  const spotPx =
+    chain.spotToken > 0 && typeof ltps[chain.spotToken] === "number" && ltps[chain.spotToken]! > 0
+      ? ltps[chain.spotToken]!
+      : chain.spotLtp > 0
+        ? chain.spotLtp
+        : null;
+  spotPxRef.current = spotPx;
 
   const step = CD.strikeStep;
   const bookMap = book?.instrumentMap;
-  const atm = atmStrike(livePx && livePx > 0 ? livePx : 0, step);
+  const atm = atmStrike(spotPx && spotPx > 0 ? spotPx : chain.atmStrike || 0, step);
   const ceIid = bookMap?.[String(atm)]?.ce ?? null;
   const peIid = bookMap?.[String(atm)]?.pe ?? null;
   const cePx = premiumOf(typeof ceIid === "number" ? ceIid : null, ltps);
@@ -248,6 +256,7 @@ export default function CdRangePanel({
   const firstEntry = firstEntryLabel(live.candles, live.tfMin);
 
   const futWatch = useMemo(() => (futId > 0 ? [futId] : []), [futId]);
+  const spotWatch = useMemo(() => (chain.spotToken > 0 ? [chain.spotToken] : []), [chain.spotToken]);
 
   const watchIds = useMemo(() => {
     const ids: number[] = [];
@@ -261,6 +270,7 @@ export default function CdRangePanel({
 
   useSubscribeTouchline(book?.optionSegment || chain.optionSegment, watchIds);
   useSubscribeTouchline(futSeg, futWatch);
+  useSubscribeTouchline(chain.spotSegment, spotWatch);
 
   const pushLog = useCallback((text: string, kind: LogKind) => {
     const id = logIdRef.current++;
@@ -448,6 +458,7 @@ export default function CdRangePanel({
     if (!onIndex) return;
     const instruments = [
       ...(futId > 0 ? [{ exchangeSegment: futSeg, exchangeInstrumentID: futId }] : []),
+      ...(chain.spotToken > 0 ? [{ exchangeSegment: chain.spotSegment, exchangeInstrumentID: chain.spotToken }] : []),
       ...watchIds.map((id) => ({
         exchangeSegment: book?.optionSegment || chain.optionSegment,
         exchangeInstrumentID: id,
@@ -457,7 +468,7 @@ export default function CdRangePanel({
       method: "POST",
       body: JSON.stringify({ channel: CD.focusChannel, instruments }),
     }).catch(() => {});
-  }, [book?.optionSegment, chain.optionSegment, futId, futSeg, onIndex, watchIds]);
+  }, [book?.optionSegment, chain.optionSegment, chain.spotSegment, chain.spotToken, futId, futSeg, onIndex, watchIds]);
 
   const sendOrder = useCallback(async (sideOrder: "BUY" | "SELL", instrumentId: number, orderQuantity: number): Promise<OrderResult> => {
     const tick = peekLiveTick(instrumentId);
@@ -502,7 +513,7 @@ export default function CdRangePanel({
 
   const pickSide = useCallback((optionType: OptionSide) => {
     const ch = bookRef.current;
-    const spot = livePxRef.current;
+    const spot = spotPxRef.current;
     if (!ch || !(spot && spot > 0)) return null;
     const strike = atmStrike(spot, CD.strikeStep);
     const row = ch.instrumentMap[String(strike)];
@@ -536,17 +547,18 @@ export default function CdRangePanel({
 
   const sellSide = useCallback(
     async (optionType: OptionSide, reason: "ENTRY" | "FLIP") => {
-      const spot = livePxRef.current;
+      const fut = livePxRef.current;
+      const spotAtm = spotPxRef.current;
       const box = rangeRef.current;
       const saved = liveRef.current;
       const order = orderQty(saved.lots);
       const picked = pickSide(optionType);
-      if (!picked || !(spot && spot > 0) || order == null || box?.high == null || box.low == null) {
+      if (!picked || !(fut && fut > 0) || !(spotAtm && spotAtm > 0) || order == null || box?.high == null || box.low == null) {
         sellRetryRef.current = Date.now() + CD.sellRetryMs;
-        pushLog("Sell not sent. Futures price, the Thursday expiry, the range, and lots 1–50 are required. Retry in 60s.", "error");
+        pushLog("Sell not sent. Futures break, Sensex spot ATM, the Thursday expiry, the range, and lots 1–50 are required. Retry in 60s.", "error");
         return false;
       }
-      if (breakout(spot, box.high, box.low, saved.extra) !== optionType) {
+      if (breakout(fut, box.high, box.low, saved.extra) !== optionType) {
         pushLog("Sell skipped. Futures is no longer through the range.", "info");
         return false;
       }
@@ -570,7 +582,7 @@ export default function CdRangePanel({
         ctcArmed: false,
       });
       pushLog(
-        `futures ${spot.toFixed(2)} ${word} ${level.toFixed(2)}: SELL ATM ${optionType} ${picked.strike.toLocaleString("en-IN")} × ${fmtQty(sold.filledQty)} @ ${sold.fill.toFixed(2)}${reason === "FLIP" ? " · flip" : ""}`,
+        `futures ${fut.toFixed(2)} ${word} ${level.toFixed(2)}: SELL spot ATM ${optionType} ${picked.strike.toLocaleString("en-IN")} (spot ${spotAtm.toFixed(2)}) × ${fmtQty(sold.filledQty)} @ ${sold.fill.toFixed(2)}${reason === "FLIP" ? " · flip" : ""}`,
         "entry",
       );
       return true;
@@ -781,7 +793,7 @@ export default function CdRangePanel({
     const extra = liveRef.current.extra;
     const pad = extra > 0 ? ` + ${extra}` : "";
     const cut = extra > 0 ? ` − ${extra}` : "";
-    pushLog(`Hunting. Futures above HIGH${pad} sells the ATM PE. Futures below LOW${cut} sells the ATM CE.`, "info");
+    pushLog(`Hunting. Futures above HIGH${pad} sells the spot ATM PE. Futures below LOW${cut} sells the spot ATM CE.`, "info");
   };
 
   const save = () => {
@@ -917,6 +929,7 @@ export default function CdRangePanel({
           <div className="nw-qty">{qty != null ? `Live ${live.lots} × ${CD.lotSize} = ${fmtQty(qty)}` : "Lots 1–50"}</div>
           <div className="nw-quotes">
             <span className="nw-quote">{contractLabel ? `Fut ${contractLabel}` : "Futures —"}</span>
+            <span className="nw-quote">{spotPx != null ? `Spot ${fmtPrice(spotPx)}` : "Spot —"}</span>
             <span className="nw-quote">{expiryLabel ? `Expiry ${expiryLabel}` : "Expiry —"}</span>
             <span className={`nw-quote${signal === "CE" ? " nw-quote--on nw-quote--ce" : ""}`}>
               CE {atm.toLocaleString("en-IN")}
