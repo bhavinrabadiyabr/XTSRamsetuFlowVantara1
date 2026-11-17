@@ -1662,6 +1662,20 @@ button.sow-mtm-arm-btn:disabled {
   overflow: auto;
 }
 
+.nw-cd-mode {
+  display: flex;
+  align-items: flex-end;
+  padding: 10px 12px 0;
+}
+
+.nw-cd-mode select.nw-input {
+  width: 132px;
+  text-transform: none;
+  letter-spacing: 0;
+  font-size: 13px;
+  font-weight: 700;
+}
+
 .nw-unsaved {
   margin: 8px 12px 0;
   font-size: 12px;

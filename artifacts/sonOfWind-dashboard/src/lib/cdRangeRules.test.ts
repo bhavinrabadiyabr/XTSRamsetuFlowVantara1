@@ -170,6 +170,17 @@ assert(validateCdDraft({ ...draftFromSettings(CD_DEFAULTS), extra: "5000" }).ok,
 assert(breakout(106, 100, 50, 5) === "PE", "spot must clear HIGH by extra");
 assert(breakout(104, 100, 50, 5) == null, "a short extra clearance is not a break");
 assert(entrySide({ ...flat, spot: 104, extra: 5 }) == null, "entry uses the saved extra");
+assert(breakout(110, 100, 50, 0, "reverse") === "CE", "reverse HIGH break sells CE");
+assert(breakout(40, 100, 50, 0, "reverse") === "PE", "reverse LOW break sells PE");
+assert(breakout(110, 100, 50, 0, "normal") === "PE", "normal stays PE on a HIGH break");
+assert(entrySide({ ...flat, mode: "reverse" }) === "CE", "reverse entry sells CE above HIGH");
+assert(entrySide({ ...flat, spot: 40, mode: "reverse" }) === "PE", "reverse entry sells PE below LOW");
+const revHigh = decideExit({ ...held, side: "PE", spot: 110, mode: "reverse" });
+assert(revHigh.kind === "OPPOSITE" && revHigh.next === "CE" && revHigh.flip, "reverse HIGH break while short the PE flips to CE");
+const revLow = decideExit({ ...held, side: "CE", spot: 40, mode: "reverse" });
+assert(revLow.kind === "OPPOSITE" && revLow.next === "PE" && revLow.flip, "reverse LOW break while short the CE flips to PE");
+assert(decideExit({ ...held, side: "PE", spot: 80, midOn: true, mode: "reverse" }).kind === "MID", "reverse MID covers a low-break PE back at the mid");
+assert(decideExit({ ...held, side: "CE", spot: 70, midOn: true, mode: "reverse" }).kind === "MID", "reverse MID covers a high-break CE back at the mid");
 
 const rows = [
   { label: "28Oct2026", api: "wed" },

@@ -20,8 +20,11 @@
  * N fully closed bars of the active monthly SENSEX future, never the spot chart.
  * The contract is used through its expiry date, then the next month takes over.
  * The forming bar is never in the range.
- * First entry is 09:15 + Candles × TF. Futures above HIGH + extra sells the spot ATM PE.
- * Futures below LOW − extra sells the spot ATM CE. The strike is the live SENSEX spot ATM. After a target, stop-loss, trail, or
+ * First entry is 09:15 + Candles × TF. The mode dropdown sits before the settings and applies at once.
+ * Normal is the default. Futures above HIGH + extra sells the spot ATM PE.
+ * Futures below LOW − extra sells the spot ATM CE.
+ * Reverse swaps the option: a LOW break sells the spot ATM PE, and a HIGH break sells the spot ATM CE.
+ * An open short keeps the mode it was sold in. The strike is the live SENSEX spot ATM. After a target, stop-loss, trail, or
  * MID exit, wait for a print back inside HIGH and LOW, then a new break.
  * When premium profit reaches TRAIL CTC, the stop locks (TRAIL CTC − Trail arm) percent.
  * It is not parked at the TRAIL CTC price. Trail lock still applies when it is tighter.
@@ -91,9 +94,14 @@ export const CD_DEFAULTS: CdSettings = {
 };
 
 export const EMPTY_LOG =
-  "CD sells one SENSEX weekly ATM option on BSEFO. Lot size is 20 and the strike step is 100. Expiry is the nearest Thursday, never the same day. Orders are XTS market orders, NRML, EOS. Each box is a draft until SAVE. Defaults are lots 2, TF 15, candles 4, min gap 50, SL 12%, trail arm 5%, trail lock 0, TRAIL CTC 5, extra 0, target 10%, and MID off. HIGH and LOW come from the active monthly SENSEX future, not the spot chart. After that expiry the next month is used. HIGH is the max high of the last N closed futures bars, LOW is the min low, and the forming bar stays out. The first entry is 09:15 plus candles times TF. Futures above HIGH plus extra sells the spot ATM PE. Futures below LOW minus extra sells the spot ATM CE. The strike is the live SENSEX spot ATM, not the futures price. After a target, stop-loss, trail, or MID exit, futures has to print back inside HIGH and LOW before the next break. When profit reaches TRAIL CTC, the stop locks TRAIL CTC minus Trail arm. It is not set at the TRAIL CTC price. An opposite break covers and flips when the cutoff and the day stop allow it. No new entry or flip at or after 14:30. Square-off is 15:14, and after that this desk sends nothing else today. A failed sell waits 60 seconds. A target scores +1 only when the cover is within one point of the target percent. A trail scores 0. A losing opposite break scores −0.5. Any other loss scores −1. Net 2 stops new entries and flips.";
+  "CD sells one SENSEX weekly ATM option on BSEFO. Lot size is 20 and the strike step is 100. Expiry is the nearest Thursday, never the same day. Orders are XTS market orders, NRML, EOS. Each box is a draft until SAVE. Defaults are lots 2, TF 15, candles 4, min gap 50, SL 12%, trail arm 5%, trail lock 0, TRAIL CTC 5, extra 0, target 10%, and MID off. HIGH and LOW come from the active monthly SENSEX future, not the spot chart. After that expiry the next month is used. HIGH is the max high of the last N closed futures bars, LOW is the min low, and the forming bar stays out. The first entry is 09:15 plus candles times TF. The mode dropdown before the settings defaults to Normal and applies at once. Futures above HIGH plus extra sells the spot ATM PE. Futures below LOW minus extra sells the spot ATM CE. Reverse sells the spot ATM PE on a LOW break and the spot ATM CE on a HIGH break. An open short keeps the mode it was sold in. The strike is the live SENSEX spot ATM, not the futures price. After a target, stop-loss, trail, or MID exit, futures has to print back inside HIGH and LOW before the next break. When profit reaches TRAIL CTC, the stop locks TRAIL CTC minus Trail arm. It is not set at the TRAIL CTC price. An opposite break covers and flips when the cutoff and the day stop allow it. No new entry or flip at or after 14:30. Square-off is 15:14, and after that this desk sends nothing else today. A failed sell waits 60 seconds. A target scores +1 only when the cover is within one point of the target percent. A trail scores 0. A losing opposite break scores −0.5. Any other loss scores −1. Net 2 stops new entries and flips.";
 
 export type OptionSide = "CE" | "PE";
+export type CdMode = "normal" | "reverse";
+
+export function cdMode(value: unknown): CdMode {
+  return value === "reverse" ? "reverse" : "normal";
+}
 export type CloseLabel = "TARGET" | "TRAIL" | "OPPOSITE" | "SL" | "MID" | "SQUARE";
 
 export type CdExit =
@@ -354,13 +362,17 @@ export function breakout(
   high: number | null | undefined,
   low: number | null | undefined,
   extra = CD_DEFAULTS.extra,
+  mode: CdMode = "normal",
 ): OptionSide | null {
   if (typeof spot !== "number" || typeof high !== "number" || typeof low !== "number") return null;
   if (!(spot > 0) || !(high > 0) || !(low > 0) || !(high > low)) return null;
   const pad = Number.isFinite(extra) ? extra : 0;
-  if (spot > high + pad) return "PE";
-  if (spot < low - pad) return "CE";
-  return null;
+  let side: OptionSide | null = null;
+  if (spot > high + pad) side = "PE";
+  else if (spot < low - pad) side = "CE";
+  if (!side) return null;
+  if (mode === "reverse") return side === "PE" ? "CE" : "PE";
+  return side;
 }
 
 export function insideRange(
@@ -383,11 +395,12 @@ export function entrySide(opts: {
   needInside: boolean;
   seenInside: boolean;
   extra?: number;
+  mode?: CdMode;
 }): OptionSide | null {
   if (!opts.hunting || !opts.tradable) return null;
   if (pastCutoff(opts.hh, opts.mm) || squareTime(opts.hh, opts.mm)) return null;
   if (opts.needInside && !opts.seenInside) return null;
-  return breakout(opts.spot, opts.high, opts.low, opts.extra ?? CD_DEFAULTS.extra);
+  return breakout(opts.spot, opts.high, opts.low, opts.extra ?? CD_DEFAULTS.extra, opts.mode ?? "normal");
 }
 
 export function oppositeSide(
@@ -396,8 +409,9 @@ export function oppositeSide(
   high: number | null | undefined,
   low: number | null | undefined,
   extra = CD_DEFAULTS.extra,
+  mode: CdMode = "normal",
 ): OptionSide | null {
-  const next = breakout(spot, high, low, extra);
+  const next = breakout(spot, high, low, extra, mode);
   if (!next || next === open) return null;
   return next;
 }
@@ -482,6 +496,7 @@ export function decideExit(opts: {
   trailLockPct?: number;
   trailCtcPct?: number;
   targetPct?: number;
+  mode?: CdMode;
 }): CdExit {
   const slPct = opts.slPct ?? CD_DEFAULTS.slPct;
   const trailArmPct = opts.trailArmPct ?? CD_DEFAULTS.trailArmPct;
@@ -489,17 +504,19 @@ export function decideExit(opts: {
   const trailCtcPct = opts.trailCtcPct ?? trailArmPct;
   const targetPct = opts.targetPct ?? CD_DEFAULTS.targetPct;
   const extra = opts.extra ?? CD_DEFAULTS.extra;
+  const mode = opts.mode ?? "normal";
   const wasCtc = opts.ctcArmed === true;
   if (squareTime(opts.hh, opts.mm)) return { kind: "SQUARE" };
-  const next = oppositeSide(opts.side, opts.spot, opts.high, opts.low, extra);
+  const next = oppositeSide(opts.side, opts.spot, opts.high, opts.low, extra, mode);
   if (next) return { kind: "OPPOSITE", next, flip: opts.canFlip && opts.tradable && !pastCutoff(opts.hh, opts.mm) };
   const midOn = opts.midOn ?? CD_DEFAULTS.midStop;
+  const fromBelow = mode === "reverse" ? opts.side === "PE" : opts.side === "CE";
   if (
     midOn &&
     typeof opts.spot === "number" &&
     typeof opts.mid === "number" &&
     opts.mid > 0 &&
-    ((opts.side === "CE" && opts.spot >= opts.mid) || (opts.side === "PE" && opts.spot <= opts.mid))
+    (fromBelow ? opts.spot >= opts.mid : opts.spot <= opts.mid)
   ) {
     return { kind: "MID" };
   }
