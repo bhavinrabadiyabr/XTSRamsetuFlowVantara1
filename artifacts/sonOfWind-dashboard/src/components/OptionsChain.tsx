@@ -6,20 +6,23 @@ import NiftyLadderPanel from "@/components/NiftyLadderPanel";
 import NiftyBothSidePanel from "@/components/NiftyBothSidePanel";
 import NiftySnakeBothSidePanel from "@/components/NiftySnakeBothSidePanel";
 import CdRangePanel from "@/components/CdRangePanel";
+import TasfFlipPanel from "@/components/TasfFlipPanel";
 import { bumpPositionsRefresh } from "@/lib/ixPortfolio";
 import { loadBothSideSession } from "@/lib/niftyBothSideRules";
 import { loadBothSideSession as loadSnakeBothSideSession } from "@/lib/niftySnakeBothSideRules";
+import { flipSessionPinned } from "@/lib/tasfFlipRules";
 
 const RIGHT_TAB_KEY = "sow_right_pane_tab";
-type RightTab = "ladder" | "bothside" | "snakebothside" | "cd";
+type RightTab = "ladder" | "bothside" | "snakebothside" | "cd" | "flip";
 
 function loadRightTab(): RightTab {
   try {
     // Live both-side sessions win so reload lands on the active profile.
     if (loadSnakeBothSideSession()) return "snakebothside";
     if (loadBothSideSession()) return "bothside";
+    if (flipSessionPinned()) return "flip";
     const s = sessionStorage.getItem(RIGHT_TAB_KEY) || localStorage.getItem(RIGHT_TAB_KEY);
-    if (s === "bothside" || s === "snakebothside" || s === "cd") {
+    if (s === "bothside" || s === "snakebothside" || s === "cd" || s === "flip") {
       return s;
     }
     return "ladder";
@@ -111,6 +114,13 @@ export default function OptionsChain({
         >
           CD
         </button>
+        <button
+          type="button"
+          className={`sow-glass-tab${rightTab === "flip" ? " sow-glass-tab--active" : ""}`}
+          onClick={() => selectTab("flip")}
+        >
+          Flip
+        </button>
         {/* <button
           type="button"
           className={`sow-glass-tab${rightTab === "bothside" ? " sow-glass-tab--active" : ""}`}
@@ -171,6 +181,9 @@ export default function OptionsChain({
           </div>
           <div className={rightTab === "cd" ? "flex flex-1 min-h-0 flex-col overflow-hidden" : "hidden"}>
             <CdRangePanel chain={resolved} active={rightTab === "cd"} />
+          </div>
+          <div className={rightTab === "flip" ? "flex flex-1 min-h-0 flex-col overflow-hidden" : "hidden"}>
+            <TasfFlipPanel chain={resolved} active={rightTab === "flip"} />
           </div>
           <div className={rightTab === "bothside" ? "flex flex-1 min-h-0 flex-col overflow-hidden" : "hidden"}>
             <NiftyBothSidePanel chain={resolved} />
