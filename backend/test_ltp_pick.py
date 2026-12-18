@@ -91,3 +91,18 @@ def test_rest_quote_replaces_frozen_option_tape() -> None:
     assert abs(shown - 41.90) < 1e-6
     live = option_display_ltp(41.50, 0.0, t0 + 3.0, 0.0, 41.40, 41.60, rest_ltp=41.90, rest_ts=t0 + 2.0)
     assert abs(live - 41.50) < 1e-6
+
+
+def test_snap_quote_beats_a_different_socket_print() -> None:
+    t0 = 1_700_000_000.0
+    # Terminal snap is 130.35. The socket is still printing 128.85 inside its own book.
+    shown = option_display_ltp(128.85, 128.85, t0 + 1.0, t0 + 1.0, 128.80, 128.90, rest_ltp=130.35, rest_ts=t0 + 1.0)
+    assert abs(shown - 130.35) < 1e-6
+    moved = option_display_ltp(130.50, 128.85, t0 + 2.0, t0 + 2.0, 130.40, 130.55, rest_ltp=130.35, rest_ts=t0 + 1.0)
+    assert abs(moved - 130.50) < 1e-6
+
+
+def test_touchline_inside_the_book_beats_depth() -> None:
+    t0 = 1_700_000_000.0
+    picked = pick_option_ltp(130.35, 128.85, t0, t0 + 1.0, bid=130.20, ask=130.30)
+    assert abs(picked - 130.35) < 1e-6

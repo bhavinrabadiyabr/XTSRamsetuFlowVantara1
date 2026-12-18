@@ -100,6 +100,8 @@ class TickEngine:
                     "atp": new_atp,
                     "_atp1501": atp_1501,
                     "_atp1502": atp_1502,
+                    "_atp_snap": new_atp,
+                    "_atp_snap_until": time.time() + 3.0,
                     "timestamp": raw.get("timestamp")
                     or prev_row.get("timestamp")
                     or time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime(time.time())),
@@ -141,6 +143,14 @@ class TickEngine:
         elif mc == 1502 and new_atp > 0:
             atp_1502 = new_atp
         use_atp = atp_1501 if atp_1501 > 0 else atp_1502
+        is_seed = bool(raw.get("_quoteSeed") or d.get("_quoteSeed"))
+        snap_atp = float(prev_row.get("_atp_snap") or 0.0)
+        snap_until = float(prev_row.get("_atp_snap_until") or 0.0)
+        if is_seed and new_atp > 0:
+            snap_atp = new_atp
+            snap_until = print_ts + 3.0
+        if snap_atp > 0 and print_ts <= snap_until:
+            use_atp = snap_atp
         raw_ltp = float(d.get("ltp") or 0.0)
         if raw_ltp != raw_ltp or raw_ltp < 0.01 or raw_ltp > 1_000_000:
             raw_ltp = 0.0
@@ -157,7 +167,6 @@ class TickEngine:
         ltp_ts_1501 = float(prev_row.get("_ltp1501_ts") or 0.0)
         ltp_ts_1502 = float(prev_row.get("_ltp1502_ts") or 0.0)
         feed_kw = {"ignore_older_ts": True}
-        is_seed = bool(raw.get("_quoteSeed") or d.get("_quoteSeed"))
         if float(d.get("_ltp1501") or 0.0) > 0:
             ltp_1501, ltp_ts_1501 = apply_feed_ltp(
                 ltp_1501,
@@ -246,6 +255,8 @@ class TickEngine:
             "atp": use_atp,
             "_atp1501": atp_1501,
             "_atp1502": atp_1502,
+            "_atp_snap": snap_atp,
+            "_atp_snap_until": snap_until,
             "_ltp1501": ltp_1501,
             "_ltp1502": ltp_1502,
             "_ltp1501_ts": ltp_ts_1501,

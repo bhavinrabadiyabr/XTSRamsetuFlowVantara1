@@ -39,7 +39,7 @@ export function useLiveSpotDayRef() {
 }
 
 /** Latest streamed tick without waiting for React flush — ladder clock reads this. */
-export type LiveTickPeek = { ltp: number; bid: number | null; ask: number | null };
+export type LiveTickPeek = { ltp: number; bid: number | null; ask: number | null; at: number };
 
 const liveTickPeek = new Map<number, LiveTickPeek>();
 
@@ -67,7 +67,13 @@ function rememberLiveTick(id: number, ltp: number | null, bid: number | null, as
     liveTickPeek.delete(id);
     return;
   }
-  liveTickPeek.set(id, { ltp: nextLtp, bid: nextBid, ask: nextAsk });
+  const ltpChanged = prev == null || Math.abs(prev.ltp - nextLtp) >= 0.005;
+  liveTickPeek.set(id, {
+    ltp: nextLtp,
+    bid: nextBid,
+    ask: nextAsk,
+    at: ltpChanged ? Date.now() : (prev?.at ?? Date.now()),
+  });
 }
 
 /**

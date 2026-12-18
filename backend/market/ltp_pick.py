@@ -86,12 +86,13 @@ def pick_option_ltp(
     """
     have1 = ltp_1501 > 0
     have2 = ltp_1502 > 0
-    if have1 and have2:
-        if abs(float(ltp_1501) - float(ltp_1502)) < 0.05:
-            return float(ltp_1501)
-        if float(ts_1502) > float(ts_1501) and ltp_inside_book(ltp_1502, bid, ask):
-            return float(ltp_1502)
+    # Touchline sitting on the live book is the XTS market-watch price.
+    if have1 and ltp_inside_book(ltp_1501, bid, ask):
         return float(ltp_1501)
+    if have1 and have2 and abs(float(ltp_1501) - float(ltp_1502)) < 0.05:
+        return float(ltp_1501)
+    if have2 and float(ts_1502) > float(ts_1501) and ltp_inside_book(ltp_1502, bid, ask):
+        return float(ltp_1502)
     if have1:
         return float(ltp_1501)
     if have2:
@@ -109,14 +110,17 @@ def option_display_ltp(
     rest_ltp: float = 0.0,
     rest_ts: float = 0.0,
 ) -> float:
-    """Socket tape first. A newer REST quote replaces a tape that has stopped changing."""
+    """XTS snap quote wins when the socket is on a different price.
+
+    A touchline print that moves after the snap replaces it. A depth print does not.
+    """
     tape = pick_option_ltp(ltp_1501, ltp_1502, ts_1501, ts_1502, bid, ask)
-    if abs(tape - float(ltp_1502 or 0.0)) < 1e-6 and float(ltp_1502 or 0.0) > 0:
-        tape_ts = float(ts_1502 or 0.0)
-    else:
-        tape_ts = float(ts_1501 or 0.0) if float(ltp_1501 or 0.0) > 0 else 0.0
-    if float(rest_ltp or 0.0) > 0 and float(rest_ts or 0.0) > tape_ts:
-        return float(rest_ltp)
+    rest = float(rest_ltp or 0.0)
+    rest_at = float(rest_ts or 0.0)
+    if rest > 0 and rest_at > 0 and abs(rest - float(tape)) >= 0.05:
+        if float(ltp_1501 or 0.0) > 0 and float(ts_1501 or 0.0) > rest_at and abs(float(ltp_1501) - rest) >= 0.05:
+            return float(ltp_1501)
+        return rest
     return tape
 
 

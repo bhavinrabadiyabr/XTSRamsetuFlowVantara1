@@ -1,5 +1,6 @@
 import React, { createContext, useCallback, useContext, useEffect, useMemo, useState } from "react";
 import { apiFetch, getAuthToken, setAuthToken } from "@/lib/backend";
+import { runMorningDesk } from "@/lib/morningDesk";
 
 type AuthState =
   | { status: "loading"; username: null }
@@ -26,6 +27,7 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
     try {
       const me = (await apiFetch("/api/auth/me")) as { loggedIn: boolean; username?: string | null };
       if (me.loggedIn && me.username) {
+        runMorningDesk();
         setState({ status: "authed", username: String(me.username) });
         return;
       }
@@ -48,6 +50,7 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
 
     if (r.ok && r.username) {
       setAuthToken(r.token || "");
+      runMorningDesk();
       setState({ status: "authed", username: r.username });
       return;
     }

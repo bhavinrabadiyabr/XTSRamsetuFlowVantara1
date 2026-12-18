@@ -9,7 +9,7 @@ from typing import Any, Callable, Iterable
 
 import requests
 
-from market.ltp_pick import OPTION_REST_STALE_SEC, apply_feed_ltp, pick_ltp_for_display
+from market.ltp_pick import apply_feed_ltp, pick_ltp_for_display
 from market.packet_decoder import _msg_to_dashboard_row, decode_xts_binary_packet
 from xts_host import broker_root, hostlookup, marketdata_base
 
@@ -2824,15 +2824,10 @@ class MarketDataStreamer:
                 prev = te.get_token_row(ik) or {}
                 prev_ltp = float(prev.get("ltp") or 0.0)
                 prev_atp = float(prev.get("atp") or 0.0)
-                ltp_changed = ltp > 0 and abs(prev_ltp - ltp) >= 1e-4
-                atp_changed = atp > 0 and abs(prev_atp - atp) >= 1e-4
-                # REST must not step on a tape that is still printing. A frozen option
-                # (touchline stuck on the first fill) is refreshed from the quote.
-                is_index = 26000 <= ik <= 26999
-                show_ts = float(prev.get("_ltp_show_ts") or 0.0)
-                tape_fresh = show_ts > 0 and (time.time() - show_ts) < OPTION_REST_STALE_SEC
-                if prev_ltp > 0 and not is_index and tape_fresh:
-                    ltp_changed = False
+                ltp_changed = ltp > 0 and abs(prev_ltp - ltp) >= 0.05 - 1e-9
+                atp_changed = atp > 0 and abs(prev_atp - atp) >= 0.05 - 1e-9
+                # The snap quote is the XTS market-watch price. Apply it even when
+                # the socket just printed a different number.
                 if not ltp_changed and not atp_changed:
                     continue
                 row = prev

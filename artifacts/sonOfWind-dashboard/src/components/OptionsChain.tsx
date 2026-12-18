@@ -2,32 +2,33 @@ import { useState } from "react";
 import type { ChainResolved } from "@/types/market";
 import { apiFetch } from "@/lib/backend";
 import { toast } from "@/hooks/use-toast";
-import NiftyLadderPanel from "@/components/NiftyLadderPanel";
 import NiftyBothSidePanel from "@/components/NiftyBothSidePanel";
 import NiftySnakeBothSidePanel from "@/components/NiftySnakeBothSidePanel";
-import CdRangePanel from "@/components/CdRangePanel";
 import TasfFlipPanel from "@/components/TasfFlipPanel";
+import NiftyStandardVwapPanel from "@/components/NiftyStandardVwapPanel";
 import { bumpPositionsRefresh } from "@/lib/ixPortfolio";
 import { loadBothSideSession } from "@/lib/niftyBothSideRules";
 import { loadBothSideSession as loadSnakeBothSideSession } from "@/lib/niftySnakeBothSideRules";
+import { standardVwapHot } from "@/lib/niftyStandardVwapRules";
 import { flipSessionPinned } from "@/lib/tasfFlipRules";
 
 const RIGHT_TAB_KEY = "sow_right_pane_tab";
-type RightTab = "ladder" | "bothside" | "snakebothside" | "cd" | "flip";
+type RightTab = "bothside" | "snakebothside" | "flip" | "stdvwap";
 
 function loadRightTab(): RightTab {
   try {
-    // Live both-side sessions win so reload lands on the active profile.
+    // Snake and both-side buttons stay hidden. A hot book still opens that pane.
     if (loadSnakeBothSideSession()) return "snakebothside";
     if (loadBothSideSession()) return "bothside";
     if (flipSessionPinned()) return "flip";
+    if (standardVwapHot()) return "stdvwap";
     const s = sessionStorage.getItem(RIGHT_TAB_KEY) || localStorage.getItem(RIGHT_TAB_KEY);
-    if (s === "bothside" || s === "snakebothside" || s === "cd" || s === "flip") {
+    if (s === "bothside" || s === "snakebothside" || s === "flip" || s === "stdvwap") {
       return s;
     }
-    return "ladder";
+    return "stdvwap";
   } catch {
-    return "ladder";
+    return "stdvwap";
   }
 }
 
@@ -102,24 +103,17 @@ export default function OptionsChain({
       <div className="sow-glass-tabs shrink-0">
         <button
           type="button"
-          className={`sow-glass-tab${rightTab === "ladder" ? " sow-glass-tab--active" : ""}`}
-          onClick={() => selectTab("ladder")}
-        >
-          Nifty Ladder
-        </button>
-        <button
-          type="button"
-          className={`sow-glass-tab${rightTab === "cd" ? " sow-glass-tab--active" : ""}`}
-          onClick={() => selectTab("cd")}
-        >
-          CD
-        </button>
-        <button
-          type="button"
           className={`sow-glass-tab${rightTab === "flip" ? " sow-glass-tab--active" : ""}`}
           onClick={() => selectTab("flip")}
         >
           Flip
+        </button>
+        <button
+          type="button"
+          className={`sow-glass-tab${rightTab === "stdvwap" ? " sow-glass-tab--active" : ""}`}
+          onClick={() => selectTab("stdvwap")}
+        >
+          Nifty VWap
         </button>
         {/* <button
           type="button"
@@ -176,14 +170,11 @@ export default function OptionsChain({
 
       {resolved && (
         <>
-          <div className={rightTab === "ladder" ? "flex flex-1 min-h-0 flex-col overflow-hidden" : "hidden"}>
-            <NiftyLadderPanel chain={resolved} />
-          </div>
-          <div className={rightTab === "cd" ? "flex flex-1 min-h-0 flex-col overflow-hidden" : "hidden"}>
-            <CdRangePanel chain={resolved} active={rightTab === "cd"} />
-          </div>
           <div className={rightTab === "flip" ? "flex flex-1 min-h-0 flex-col overflow-hidden" : "hidden"}>
             <TasfFlipPanel chain={resolved} active={rightTab === "flip"} />
+          </div>
+          <div className={rightTab === "stdvwap" ? "flex flex-1 min-h-0 flex-col overflow-hidden" : "hidden"}>
+            <NiftyStandardVwapPanel chain={resolved} />
           </div>
           <div className={rightTab === "bothside" ? "flex flex-1 min-h-0 flex-col overflow-hidden" : "hidden"}>
             <NiftyBothSidePanel chain={resolved} />
