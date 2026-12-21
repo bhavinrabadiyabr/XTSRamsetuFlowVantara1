@@ -37,8 +37,12 @@ import {
   optionPx,
   orderQty,
   perLotFromTotal,
+  expiryDayKey,
+  isNiftyExpiryDay,
   pickFill,
+  pickPremiumStrike,
   positionDeltaFill,
+  premiumsReady,
   rollFloor,
   rollSessionDay,
   roundVwapStrike,
@@ -113,6 +117,36 @@ assert(
   }) == null,
   "a dead seed premium does not lock",
 );
+
+assert(expiryDayKey("22Dec2026") === "2026-12-22", "expiry api 22Dec2026 parses");
+assert(expiryDayKey("22DEC26") === "2026-12-22", "a two-digit expiry year parses");
+assert(expiryDayKey("2026-12-22T00:00:00") === "2026-12-22", "an ISO expiry parses");
+assert(isNiftyExpiryDay("2026-12-21", "22Dec2026") === false, "Monday before expiry keeps strike sync");
+assert(isNiftyExpiryDay("2026-12-22", "22Dec2026") === true, "the chain expiry day uses premium strikes");
+assert(isNiftyExpiryDay("2026-12-21", "21Dec2026") === true, "a holiday-shifted expiry still counts");
+assert(isNiftyExpiryDay("2026-12-22", null) === true, "with no chain date, Tuesday is expiry");
+assert(isNiftyExpiryDay("2026-12-21", null) === false, "with no chain date, Monday is not expiry");
+const cePick = pickPremiumStrike([
+  { strike: 25900, premium: 95 },
+  { strike: 25850, premium: 102 },
+  { strike: 25800, premium: 110 },
+  { strike: 25750, premium: 118 },
+  { strike: 25700, premium: 125 },
+]);
+assert(cePick?.premium === 118 && cePick.strike === 25750, "CE takes the highest premium inside 95 to 120");
+const pePick = pickPremiumStrike([
+  { strike: 25900, premium: 96 },
+  { strike: 25950, premium: 105 },
+  { strike: 26000, premium: 115 },
+  { strike: 26050, premium: 119 },
+  { strike: 26100, premium: 123 },
+]);
+assert(pePick?.premium === 119 && pePick.strike === 26050, "PE takes its own highest premium inside 95 to 120");
+assert(pickPremiumStrike([{ strike: 1, premium: 95 }, { strike: 2, premium: 120 }])?.premium === 120, "95 and 120 stay inside the range");
+assert(pickPremiumStrike([{ strike: 1, premium: 94.95 }, { strike: 2, premium: 120.05 }]) == null, "a premium outside 95 to 120 selects nothing");
+assert(pickPremiumStrike([{ strike: 26000, premium: 110 }, { strike: 25950, premium: 110 }])?.strike === 25950, "the same premium keeps the lower strike");
+assert(premiumsReady([{ strike: 25900, premium: 110 }, { strike: 25950, premium: null }]) === false, "a missing premium is not a finished scan");
+assert(premiumsReady([{ strike: 25900, premium: 110 }, { strike: 25950, premium: 80 }]) === true, "every live premium finishes the scan");
 
 assert(canLockNow("timer", 9 * 3600 + 14 * 60 + 54) === false, "timer does not lock before 09:14:55");
 assert(canLockNow("timer", 9 * 3600 + 14 * 60 + 55) === true, "timer locks at 09:14:55");

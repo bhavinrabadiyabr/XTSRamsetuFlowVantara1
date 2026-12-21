@@ -4,6 +4,7 @@
  * Premium above ATP for 500 ms is a long. Premium below ATP for 500 ms is a short.
  * A side change closes the old quantity and opens the same quantity, so the order is double.
  * The strike is the synthetic ATM, locked once for the watch.
+ * On the chain expiry day that sync is off. CE and PE each take the highest premium from 95 to 120.
  * Stop loss is a fixed loss. The profit floor rises only after the step.
  *
  * Candle helpers (applyCandles, foldPrint, sessionVwap) stay for tests.
@@ -99,6 +100,10 @@ export type Book = {
   armed: boolean;
   halt: boolean;
   lockedStrike: number | null;
+  lockedCe: number | null;
+  lockedPe: number | null;
+  warnedCe: boolean;
+  warnedPe: boolean;
   legs: { CE: Leg | null; PE: Leg | null };
   watches: { CE: Watch; PE: Watch };
   booked: number;
@@ -218,6 +223,78 @@ export function chooseStrike(input: {
   if (!(input.roundedCeId != null && input.roundedCeId > 0 && input.roundedPeId != null && input.roundedPeId > 0)) return null;
   if (!(input.roundedCeLtp != null && input.roundedCeLtp > 0 && input.roundedPeLtp != null && input.roundedPeLtp > 0)) return null;
   return rounded;
+}
+
+export const PREMIUM_MIN = 95;
+export const PREMIUM_MAX = 120;
+
+const EXPIRY_MONTH: Record<string, number> = {
+  jan: 1,
+  feb: 2,
+  mar: 3,
+  apr: 4,
+  may: 5,
+  jun: 6,
+  jul: 7,
+  aug: 8,
+  sep: 9,
+  oct: 10,
+  nov: 11,
+  dec: 12,
+};
+
+function dayKey(year: number, month: number, day: number): string | null {
+  if (!(year >= 2000 && year <= 2100 && month >= 1 && month <= 12 && day >= 1 && day <= 31)) return null;
+  return `${year}-${String(month).padStart(2, "0")}-${String(day).padStart(2, "0")}`;
+}
+
+/** Chain expiry api looks like 22Dec2026, 22DEC26, or 2026-12-22. */
+export function expiryDayKey(api: string | null | undefined, today?: string): string | null {
+  const raw = String(api || "").trim();
+  if (!raw) return null;
+  const iso = /^(\d{4})-(\d{2})-(\d{2})/.exec(raw);
+  if (iso) return dayKey(Number(iso[1]), Number(iso[2]), Number(iso[3]));
+  const compact = raw.replace(/[\s\-_/]/g, "");
+  if (/^\d{8}$/.test(compact)) return dayKey(Number(compact.slice(0, 4)), Number(compact.slice(4, 6)), Number(compact.slice(6, 8)));
+  const named = /^(\d{1,2})([A-Za-z]{3,9})(\d{2}|\d{4})?$/.exec(compact);
+  if (!named) return null;
+  const month = EXPIRY_MONTH[named[2].slice(0, 3).toLowerCase()];
+  if (!month) return null;
+  const yearText = named[3];
+  const year = yearText ? (yearText.length === 2 ? 2000 + Number(yearText) : Number(yearText)) : Number(String(today || "").slice(0, 4));
+  return dayKey(year, month, Number(named[1]));
+}
+
+/**
+ * The chain expiry date is the expiry day, including a holiday shift.
+ * With no chain date, Tuesday is the NIFTY weekly expiry.
+ */
+export function isNiftyExpiryDay(today: string, expiryApi?: string | null): boolean {
+  const key = expiryDayKey(expiryApi, today);
+  if (key) return key === today;
+  const parts = today.split("-").map(Number);
+  if (parts.length !== 3 || parts.some((part) => !Number.isFinite(part))) return false;
+  return new Date(Date.UTC(parts[0], parts[1] - 1, parts[2], 12)).getUTCDay() === 2;
+}
+
+export type PremiumRow = { strike: number; premium: number | null };
+
+/** Highest premium inside 95 to 120. A tie keeps the lower strike. */
+export function pickPremiumStrike(rows: PremiumRow[]): { strike: number; premium: number } | null {
+  let best: { strike: number; premium: number } | null = null;
+  for (const row of rows) {
+    if (!(row.strike > 0) || row.premium == null || !Number.isFinite(row.premium)) continue;
+    const premium = round2(row.premium);
+    if (premium < PREMIUM_MIN || premium > PREMIUM_MAX) continue;
+    if (!best || premium > best.premium || (premium === best.premium && row.strike < best.strike)) {
+      best = { strike: row.strike, premium };
+    }
+  }
+  return best;
+}
+
+export function premiumsReady(rows: PremiumRow[]): boolean {
+  return rows.length > 0 && rows.every((row) => row.premium != null && row.premium > 0);
 }
 
 export function canLockNow(launch: LaunchMode, sec: number): boolean {
@@ -661,6 +738,10 @@ export function emptyBook(day: string, startLots = DEFAULT_LOTS): Book {
     armed: false,
     halt: false,
     lockedStrike: null,
+    lockedCe: null,
+    lockedPe: null,
+    warnedCe: false,
+    warnedPe: false,
     legs: { CE: null, PE: null },
     watches: { CE: freshWatch(), PE: freshWatch() },
     booked: 0,
@@ -681,6 +762,10 @@ export function rollSessionDay(book: Book, today: string): Book {
     armed: false,
     halt: false,
     lockedStrike: null,
+    lockedCe: null,
+    lockedPe: null,
+    warnedCe: false,
+    warnedPe: false,
     booked: 0,
     slip: 0,
     floor: 0,
@@ -859,6 +944,10 @@ export function parseBook(raw: unknown, today: string): Book | null {
     armed: row.armed === true,
     halt: row.halt === true,
     lockedStrike: num(row.lockedStrike),
+    lockedCe: num(row.lockedCe),
+    lockedPe: num(row.lockedPe),
+    warnedCe: row.warnedCe === true,
+    warnedPe: row.warnedPe === true,
     legs: {
       CE: parseLeg(row.legs?.CE, "CE"),
       PE: parseLeg(row.legs?.PE, "PE"),

@@ -27,6 +27,7 @@ import {
   engineRupees,
   freshWatch,
   hasLegs,
+  isNiftyExpiryDay,
   istClock,
   jobAllowed,
   legMark,
@@ -37,7 +38,9 @@ import {
   onOrderFail,
   orderQty,
   pickFill,
+  pickPremiumStrike,
   positionDeltaFill,
+  premiumsReady,
   rollFloor,
   rollSessionDay,
   round2,
@@ -175,7 +178,7 @@ export default function NiftyStandardVwapPanel({ chain }: { chain: ChainResolved
     }
     if ((next.halt || haltReq.current) && !hasLegs(next) && !jobsRef.current.CE && !jobsRef.current.PE && !flightRef.current.CE && !flightRef.current.PE) {
       haltReq.current = false;
-      next = { ...next, armed: false, halt: false, lockedStrike: null, watches: { CE: freshWatch(), PE: freshWatch() } };
+      next = { ...next, armed: false, halt: false, lockedStrike: null, lockedCe: null, lockedPe: null, warnedCe: false, warnedPe: false, watches: { CE: freshWatch(), PE: freshWatch() } };
     }
     bookRef.current = next;
     setBook(next);
@@ -315,6 +318,14 @@ export default function NiftyStandardVwapPanel({ chain }: { chain: ChainResolved
     };
     add(chain.atmStrike);
     add(book.lockedStrike);
+    add(book.lockedCe);
+    add(book.lockedPe);
+    if (isNiftyExpiryDay(clock.date, chain.expiryApi) && (book.lockedCe == null || book.lockedPe == null)) {
+      for (const row of Object.values(chain.instrumentMap)) {
+        if (row.ce > 0) ids.add(row.ce);
+        if (row.pe > 0) ids.add(row.pe);
+      }
+    }
     if (indexOk && chain.atmStrike > 0) {
       const row = chain.instrumentMap[String(chain.atmStrike)];
       const ce = row ? tapeLtp(row.ce, ltps).px : null;
@@ -324,7 +335,7 @@ export default function NiftyStandardVwapPanel({ chain }: { chain: ChainResolved
     return Array.from(ids)
       .sort((a, b) => a - b)
       .join(",");
-  }, [book.lockedStrike, chain, clock.sec, indexOk, ltps]);
+  }, [book.lockedCe, book.lockedPe, book.lockedStrike, chain, clock.date, clock.sec, indexOk, ltps]);
   const watchIds = useMemo(() => (watchKey ? watchKey.split(",").map(Number) : []), [watchKey]);
 
   useSubscribeTouchline(chain.optionSegment, watchIds);
@@ -360,7 +371,41 @@ export default function NiftyStandardVwapPanel({ chain }: { chain: ChainResolved
         }
         if (!indexOkRef.current) return;
         const saved = settingsRef.current;
-        if (next.armed && !next.halt && !haltReq.current && next.lockedStrike == null && canLockNow(saved.launch, clockNow.sec)) {
+        const expiryDay = isNiftyExpiryDay(clockNow.date, chainRef.current.expiryApi);
+        if (expiryDay) {
+          if (next.armed && !next.halt && !haltReq.current && canLockNow(saved.launch, clockNow.sec)) {
+            let picked = next;
+            let changed = false;
+            for (const side of ["CE", "PE"] as const) {
+              const already = side === "CE" ? picked.lockedCe : picked.lockedPe;
+              if (already != null) continue;
+              const rows = Object.entries(chainRef.current.instrumentMap).flatMap(([key, row]) => {
+                const iid = side === "CE" ? row.ce : row.pe;
+                if (!(iid > 0)) return [];
+                return [{ strike: Number(key), premium: tapePx(iid) }];
+              });
+              const choice = premiumsReady(rows) ? pickPremiumStrike(rows) : null;
+              if (choice) {
+                picked = appendLog(
+                  side === "CE" ? { ...picked, lockedCe: choice.strike, warnedCe: false } : { ...picked, lockedPe: choice.strike, warnedPe: false },
+                  `${side} strike ${choice.strike.toLocaleString("en-IN")} locked at ${choice.premium.toFixed(2)}`,
+                );
+                changed = true;
+              } else if (premiumsReady(rows) && !(side === "CE" ? picked.warnedCe : picked.warnedPe)) {
+                picked = appendLog(
+                  side === "CE" ? { ...picked, warnedCe: true } : { ...picked, warnedPe: true },
+                  `${side} has no premium from 95 to 120. Strike not selected.`,
+                  "error",
+                );
+                changed = true;
+              }
+            }
+            if (changed) {
+              publish(picked);
+              return;
+            }
+          }
+        } else if (next.armed && !next.halt && !haltReq.current && next.lockedStrike == null && canLockNow(saved.launch, clockNow.sec)) {
           const seed = chainRef.current.atmStrike;
           const seedIds = idsAt(seed);
           const seedCe = tapePx(seedIds.ce);
@@ -386,7 +431,10 @@ export default function NiftyStandardVwapPanel({ chain }: { chain: ChainResolved
         next = bookRef.current;
         const selected = orderQty(next.startLots > 0 ? next.startLots : saved.lots) ?? 0;
         const tradable = canSendNow(saved.launch, clockNow.sec);
-        const lockedIds = next.lockedStrike != null ? idsAt(next.lockedStrike) : { ce: null, pe: null };
+        const sideStrike = (side: OptionSide) => {
+          if (expiryDay) return side === "CE" ? next.lockedCe : next.lockedPe;
+          return next.lockedStrike;
+        };
         const marks: Array<number | null> = [];
         for (const side of ["CE", "PE"] as const) {
           const leg = next.legs[side];
@@ -427,10 +475,13 @@ export default function NiftyStandardVwapPanel({ chain }: { chain: ChainResolved
           }
         }
         const due: OptionSide[] = [];
-        if (next.lockedStrike != null && next.armed && !next.halt && !haltReq.current) {
+        if (next.armed && !next.halt && !haltReq.current) {
           for (const side of ["CE", "PE"] as const) {
             if (flightRef.current[side] || jobsRef.current[side]) continue;
-            const iid = side === "CE" ? lockedIds.ce : lockedIds.pe;
+            const locked = sideStrike(side);
+            if (locked == null) continue;
+            const ids = idsAt(locked);
+            const iid = side === "CE" ? ids.ce : ids.pe;
             const quote = quoteOf(iid);
             const px = liveSide(quote.ltp, quote.atp);
             const leg = next.legs[side];
@@ -444,7 +495,7 @@ export default function NiftyStandardVwapPanel({ chain }: { chain: ChainResolved
               canTrade: tradable,
             });
             next = { ...next, watches: { ...next.watches, [side]: watched.watch } };
-            if (typeof watched.action === "object" && iid != null && next.lockedStrike != null) {
+            if (typeof watched.action === "object" && iid != null) {
               jobsRef.current[side] = {
                 side,
                 orderSide: watched.action.orderSide,
@@ -452,7 +503,7 @@ export default function NiftyStandardVwapPanel({ chain }: { chain: ChainResolved
                 reason: watched.action.reason,
                 target: watched.action.target,
                 closeQty: leg?.qty ?? 0,
-                strike: next.lockedStrike,
+                strike: locked,
                 instrumentId: iid,
               };
               due.push(side);
@@ -674,8 +725,35 @@ export default function NiftyStandardVwapPanel({ chain }: { chain: ChainResolved
   const preview = synthetic != null ? roundVwapStrike(synthetic) : null;
   const strike = book.lockedStrike ?? preview;
   const strikeRow = strike != null ? chain.instrumentMap[String(strike)] : undefined;
-  const ceId = strikeRow != null && strikeRow.ce > 0 ? strikeRow.ce : null;
-  const peId = strikeRow != null && strikeRow.pe > 0 ? strikeRow.pe : null;
+  const expiryDay = isNiftyExpiryDay(clock.date, chain.expiryApi);
+  const premiumRows = (side: OptionSide) =>
+    Object.entries(chain.instrumentMap).flatMap(([key, row]) => {
+      const iid = side === "CE" ? row.ce : row.pe;
+      if (!(iid > 0)) return [];
+      return [{ strike: Number(key), premium: tapeLtp(iid, ltps).px }];
+    });
+  const ceStrike = expiryDay ? (book.lockedCe ?? pickPremiumStrike(premiumRows("CE"))?.strike ?? null) : strike;
+  const peStrike = expiryDay ? (book.lockedPe ?? pickPremiumStrike(premiumRows("PE"))?.strike ?? null) : strike;
+  const ceRow = ceStrike != null ? chain.instrumentMap[String(ceStrike)] : undefined;
+  const peRow = peStrike != null ? chain.instrumentMap[String(peStrike)] : undefined;
+  const ceId = expiryDay ? (ceRow != null && ceRow.ce > 0 ? ceRow.ce : null) : strikeRow != null && strikeRow.ce > 0 ? strikeRow.ce : null;
+  const peId = expiryDay ? (peRow != null && peRow.pe > 0 ? peRow.pe : null) : strikeRow != null && strikeRow.pe > 0 ? strikeRow.pe : null;
+  const expiryWarn = [
+    book.warnedCe && book.lockedCe == null ? "CE has no premium from 95 to 120. Strike not selected." : "",
+    book.warnedPe && book.lockedPe == null ? "PE has no premium from 95 to 120. Strike not selected." : "",
+  ]
+    .filter(Boolean)
+    .join(" ");
+  const strikeText = expiryDay
+    ? `CE ${ceStrike != null ? ceStrike.toLocaleString("en-IN") : "—"} · PE ${peStrike != null ? peStrike.toLocaleString("en-IN") : "—"}`
+    : strike != null
+      ? strike.toLocaleString("en-IN")
+      : "—";
+  const strikeSub = expiryDay
+    ? expiryWarn || (book.lockedCe != null || book.lockedPe != null ? "Expiry premium" : "95–120 premium")
+    : book.lockedStrike != null
+      ? "Locked ATM"
+      : "Synthetic ATM";
   const ceTap = tapeLtp(ceId, ltps);
   const peTap = tapeLtp(peId, ltps);
   const ceLtp = ceTap.px;
@@ -714,12 +792,13 @@ export default function NiftyStandardVwapPanel({ chain }: { chain: ChainResolved
     <div className="nw-desk flex min-h-0 flex-1 flex-col overflow-hidden">
       <div className="nw-stats shrink-0">
         <Stat tone={book.halt ? "down" : book.armed ? "up" : "flat"} label="State" value={state} sub={working ? "Order working" : clock.label + " IST"} />
-        <Stat tone="vwap" label="Strike" value={strike != null ? strike.toLocaleString("en-IN") : "—"} sub={book.lockedStrike != null ? "Locked ATM" : "Synthetic ATM"} />
+        <Stat tone="vwap" label="Strike" value={strikeText} sub={strikeSub} />
         <Stat tone="spot" label="Synthetic" value={synthetic != null ? fmtPrice(synthetic) : "—"} sub="strike + CE − PE" />
-        <Stat tone="ce" label="CE" value={ceLtp != null ? fmtPrice(ceLtp) : "—"} sub={`ATP ${ceAtp != null ? fmtPrice(ceAtp) : "—"} · ${quoteAge(ceTap.at, nowMs) || "—"} · MTM ${fmtPnl(cePos ? ceMtm : 0)}`} />
-        <Stat tone="pe" label="PE" value={peLtp != null ? fmtPrice(peLtp) : "—"} sub={`ATP ${peAtp != null ? fmtPrice(peAtp) : "—"} · ${quoteAge(peTap.at, nowMs) || "—"} · MTM ${fmtPnl(pePos ? peMtm : 0)}`} />
+        <Stat tone="ce" label="CE" value={ceLtp != null ? fmtPrice(ceLtp) : "—"} sub={`${expiryDay && ceStrike != null ? `${ceStrike.toLocaleString("en-IN")} · ` : ""}ATP ${ceAtp != null ? fmtPrice(ceAtp) : "—"} · ${quoteAge(ceTap.at, nowMs) || "—"} · MTM ${fmtPnl(cePos ? ceMtm : 0)}`} />
+        <Stat tone="pe" label="PE" value={peLtp != null ? fmtPrice(peLtp) : "—"} sub={`${expiryDay && peStrike != null ? `${peStrike.toLocaleString("en-IN")} · ` : ""}ATP ${peAtp != null ? fmtPrice(peAtp) : "—"} · ${quoteAge(peTap.at, nowMs) || "—"} · MTM ${fmtPnl(pePos ? peMtm : 0)}`} />
         <Stat tone={session > 0 ? "up" : session < 0 ? "down" : "spot"} label="Mark" value={fmtPnl(session)} sub={`Open ${fmtPnl(openMtm)} · Booked ${fmtPnl(book.booked)} · Slip ${fmtPnl(book.slip || 0)}`} />
       </div>
+      {expiryWarn ? <div className="nw-rule shrink-0 px-3 py-1 text-[12px] font-semibold">{expiryWarn}</div> : null}
 
       <div className="nw-tools shrink-0">
         <div className="nw-row nw-row--controls">
