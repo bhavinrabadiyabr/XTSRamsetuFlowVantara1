@@ -6,6 +6,7 @@
  * The strike is the synthetic ATM, locked once for the watch.
  * On the chain expiry day that sync is off. CE and PE each take the highest premium from 95 to 120.
  * Stop loss is a fixed loss. The profit floor rises only after the step.
+ * Below 3000 rupees a lot the floor keeps 80 percent of the peak. From 3000 rupees a lot it keeps 90 percent.
  *
  * Candle helpers (applyCandles, foldPrint, sessionVwap) stay for tests.
  * The running panel does not call them and does not read backend/market/nifty_vwap.py.
@@ -25,6 +26,8 @@ export const DEFAULT_STEP_PER_LOT = 1500;
 export const DEFAULT_LOCK_PER_LOT = 1200;
 export const DEFAULT_SL_PER_LOT = 2500;
 export const FLOOR_KEEP = 0.8;
+export const FLOOR_KEEP_HIGH = 0.9;
+export const HIGH_TRAIL_PER_LOT = 3000;
 export const JUMP_BAND = 0.15;
 export const MAX_LOG = 80;
 export const FREEZE_SEC = 9 * 3600 + 14 * 60 + 55;
@@ -590,19 +593,25 @@ export function stopHit(mark: number | null, line: number): boolean {
   return mark <= line + 1e-9;
 }
 
+export function trailKeep(peak: number, highTrail: number): number {
+  return highTrail > 0 && peak + 1e-9 >= highTrail ? FLOOR_KEEP_HIGH : FLOOR_KEEP;
+}
+
 export function rollFloor(
   mark: number | null,
   floor: number,
   peak: number,
   step: number,
   lock: number,
+  highTrail = HIGH_TRAIL_PER_LOT,
 ): { floor: number; peak: number; close: boolean } {
   if (mark == null || !Number.isFinite(mark)) return { floor, peak, close: false };
   let nextFloor = floor;
   let nextPeak = peak;
-  if (step > 0 && mark + 1e-9 >= step && (mark > peak + 1e-9 || floor === 0)) {
-    nextPeak = Math.max(peak, mark);
-    const lifted = Math.max(lock, roundMoney(nextPeak * FLOOR_KEEP));
+  const trailOn = floor > 0 || (step > 0 && mark + 1e-9 >= step);
+  if (trailOn) {
+    if (mark > nextPeak + 1e-9) nextPeak = mark;
+    const lifted = Math.max(lock, roundMoney(nextPeak * trailKeep(nextPeak, highTrail)));
     nextFloor = Math.max(floor, roundMoney(lifted));
   }
   if (nextFloor < floor) nextFloor = floor;

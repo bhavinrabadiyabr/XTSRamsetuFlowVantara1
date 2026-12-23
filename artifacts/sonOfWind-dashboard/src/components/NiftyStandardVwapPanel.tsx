@@ -27,6 +27,7 @@ import {
   engineRupees,
   freshWatch,
   hasLegs,
+  HIGH_TRAIL_PER_LOT,
   isNiftyExpiryDay,
   istClock,
   jobAllowed,
@@ -453,7 +454,7 @@ export default function NiftyStandardVwapPanel({ chain }: { chain: ChainResolved
               if (leg && !jobsRef.current[side]) jobsRef.current[side] = closeJob(leg);
             }
           } else {
-            const rolled = rollFloor(mark, next.floor, next.peak, saved.stepPerLot * lots, saved.lockPerLot * lots);
+            const rolled = rollFloor(mark, next.floor, next.peak, saved.stepPerLot * lots, saved.lockPerLot * lots, HIGH_TRAIL_PER_LOT * lots);
             if (rolled.floor !== next.floor || rolled.peak !== next.peak) next = { ...next, floor: rolled.floor, peak: rolled.peak };
             if (rolled.close) {
               haltReq.current = true;
@@ -818,7 +819,7 @@ export default function NiftyStandardVwapPanel({ chain }: { chain: ChainResolved
           <Field label="SL (₹)" value={draft.sl} onChange={(value) => setDraft((prev) => ({ ...prev, sl: value }))} />
         </div>
         <div className="nw-rule text-[12px] font-semibold">
-          {`Step ${fmtPrice(rupees.step)} · Lock ${fmtPrice(rupees.lock)} · SL ${fmtPnl(rupees.sl)} · Floor ${fmtPnl(book.floor)} · ${settings.launch === "normal" ? "Normal" : "Timer"} · ${mode === "demo" ? "Demo" : "Live"} · ${dirty ? "Not saved" : "Saved"}`}
+          {`Step ${fmtPrice(rupees.step)} · Lock ${fmtPrice(rupees.lock)} · SL ${fmtPnl(rupees.sl)} · Floor ${fmtPnl(book.floor)} · Trail ${book.peak + 1e-9 >= HIGH_TRAIL_PER_LOT * engineLots(settings, book) ? "90%" : "80%"} · ${settings.launch === "normal" ? "Normal" : "Timer"} · ${mode === "demo" ? "Demo" : "Live"} · ${dirty ? "Not saved" : "Saved"}`}
         </div>
         <div className="nw-row nw-row--actions">
           <button type="button" onClick={start} className="ramsetu-glass-exec min-w-[140px]">START</button>

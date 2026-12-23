@@ -240,6 +240,16 @@ assert(held.floor === 1600 && held.peak === 2000 && !held.close, "the floor does
 const touched = rollFloor(1600, held.floor, held.peak, 1500, 1200);
 assert(touched.close && touched.floor === 1600, "a mark on the floor closes");
 assert(!rollFloor(-400, 0, 0, 1500, 1200).close, "a loss while the floor is 0 does not close");
+const highTrail = rollFloor(3000, 1600, 2000, 1500, 1200);
+assert(highTrail.floor === 2700 && highTrail.peak === 3000 && !highTrail.close, "from 3000 the floor keeps 90 percent of the peak");
+const highHeld = rollFloor(2800, highTrail.floor, highTrail.peak, 1500, 1200);
+assert(highHeld.floor === 2700 && highHeld.peak === 3000 && !highHeld.close, "the 90 percent floor does not fall");
+const highTouched = rollFloor(2700, highHeld.floor, highHeld.peak, 1500, 1200);
+assert(highTouched.close && highTouched.floor === 2700, "a mark on the 90 percent floor closes");
+const twoLotHigh = rollFloor(6000, 3200, 4000, 3000, 2400, 6000);
+assert(twoLotHigh.floor === 5400 && twoLotHigh.peak === 6000, "two lots switch to 90 percent at 6000");
+const twoLotBelow = rollFloor(4000, 2400, 3000, 3000, 2400, 6000);
+assert(twoLotBelow.floor === 3200 && twoLotBelow.peak === 4000, "two lots stay on 80 percent below 6000");
 assert(engineRupees({ ...DEFAULT_SETTINGS, lots: 2 }, 2).step === 3000, "two lots show step 3000");
 assert(engineRupees({ ...DEFAULT_SETTINGS, lots: 2 }, 2).lock === 2400, "two lots show lock 2400");
 assert(perLotFromTotal(-2500, 1) === 2500 && perLotFromTotal(2500, 1) === 2500, "save stores the loss per lot");
